@@ -1,0 +1,97 @@
+STARTER HTTP Bridge
+===================
+
+1. OVERVIEW
+===========
+
+starter-http-bridge is a sibling peer process for STARTER
+(Simple distribuTed smART conTrollER). It declares STInput/STOutput in an
+XML file, publishes them to starter-core via STServer and mDNS, and
+exposes a JSON REST API for reading all I/O and writing input val/flags.
+
+Optional per-I/O payload codecs (number, json-path, text-map) shape the
+text/plain bodies on `/…/val` routes; full REST objects stay numeric JSON.
+Writes are limited to input val and flags. Schema fields and all outputs
+are read-only over HTTP. Optional api-token enables Bearer auth on every
+REST route. Values persist in SQLite across restarts.
+
+For more detail, see the technical manual in the `doc` directory
+(sources: starter-http-bridge.texi). Rebuild Info with: make -C doc.
+PDF: make doc (or make -C doc pdf).
+
+2. PREREQUISITES
+================
+
+* starter-core (pkg-config module starter-core)
+* GLib 2.0 / GObject / GIO (libglib2.0-dev)
+* libxml2 (libxml2-dev)
+* json-glib (libjson-glib-dev)
+* sqlite3 (libsqlite3-dev)
+* libsoup 3.x or 2.4 >= 2.58 (libsoup-3.0-dev or libsoup2.4-dev)
+
+Build tooling:
+
+* Autotools (autoconf, automake, libtool, pkg-config)
+* Texinfo (makeinfo) — required by configure
+* For `make pdf`: TeX Live (texlive-base; add texlive-fonts-recommended
+  if you need Euro/extra fonts)
+
+On Debian/Ubuntu (example):
+
+    sudo apt install build-essential autoconf automake libtool pkg-config \
+      libglib2.0-dev libxml2-dev libjson-glib-dev libsqlite3-dev \
+      libsoup-3.0-dev texinfo
+
+Install starter-core first so pkg-config finds it.
+
+3. BUILDING FROM SOURCE
+=======================
+
+From a release tarball, configure and build directly. To regenerate the
+Autotools build files when needed:
+
+    $ autoreconf -i          # optional: regenerate Autotools files
+    $ ./configure
+    $ make
+    $ make check             # optional: unit tests
+    $ sudo make install
+
+Do not use a project-specific autogen script; autoreconf picks the host
+autoconf/automake/libtool versions correctly.
+
+Documentation (Info):
+
+    $ make -C doc
+
+4. RUNNING
+==========
+
+    $ starter-http-bridge -c /path/to/bridge.st-http-bridge.xml
+    $ starter-http-bridge --version
+    $ starter-http-bridge --help
+
+See examples/http-bridge.st-http-bridge.xml. REST listens on
+http-address:http-port from the XML. Details are in the Texinfo manual.
+
+5. CHANGE HISTORY
+=================
+
+User-visible changes are summarized in the NEWS file. The ChangeLog
+file records a chronological list of significant changes.
+
+6. LICENSE
+==========
+
+This project uses a dual-licensing strategy:
+* The bridge executable, plugins, and examples are distributed under the
+  GNU General Public License (GPL) version 3 or later.
+  See the 'COPYING' file for details.
+* Public plugin API headers under include/starter/http-bridge/ (and the
+  matching GObject type implementations in libst-http-bridge) are
+  distributed under the GNU Lesser General Public License (LGPL)
+  version 3 or later. See the 'COPYING.LESSER' file for details.
+
+7. AUTHORS
+==========
+
+See the AUTHORS file for a complete list of contributors.

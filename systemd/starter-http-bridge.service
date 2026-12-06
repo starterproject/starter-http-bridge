@@ -1,0 +1,16 @@
+[Unit]
+Description=STARTER HTTP bridge
+After=network.target starter-core.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=-/etc/default/starter-http-bridge
+ExecStart=/opt/starter-http-bridge/starter-http-bridge -c ${STARTER_HTTP_BRIDGE_CONFIG}
+Restart=on-failure
+RestartSec=5
+# Runtime libs from starter-core prefix.
+Environment=LD_LIBRARY_PATH=/opt/starter-core/lib
+
+[Install]
+WantedBy=multi-user.target

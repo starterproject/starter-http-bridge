@@ -1,0 +1,17 @@
+# TODO — known issues / follow-ups
+
+Snapshot after GNU packaging / unit+integration tests (2026-11-15).
+
+## High priority
+
+- [ ] Optional gettext / Italian catalog (parity with debugger when needed).
+- [ ] Man page (Info is primary; man optional).
+
+## Medium priority
+
+- [ ] Soft shutdown: signal → drain HTTP / STServer cleanly.
+- [ ] Parse SOFTWARE_OVERRIDE flag token (parity with starter-core defs).
+
+## Low / optional
+
+- [ ] THANKS file if external contributors appear.

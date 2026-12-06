@@ -1,0 +1,11 @@
+STARTER HTTP Bridge NEWS — User visible changes
+
+* Version 0.1.0 (2026-12-06) [Christian Brunello]
+
+- First release of starter-http-bridge: XML <st-http-bridge> config,
+  SQLite persistence, STServer+mDNS peer, JSON REST API with optional
+  Bearer api-token.
+- Payload codecs (number, json-path, text-map) for `/…/val` text/plain
+  routes; public API st_http_bridge_ / STHTTPBridge / ST_HTTP_BRIDGE_
+  via libst-http-bridge.
+- Autotools package: dist-xz, Texinfo manual (GPL/LGPL/FDL).

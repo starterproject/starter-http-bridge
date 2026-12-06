@@ -1,0 +1,589 @@
+\input texinfo
+@c -*-texinfo-*-
+@setfilename starter-http-bridge.info
+@settitle STARTER HTTP Bridge
+@include version.texi
+
+@paragraphindent 0
+
+@copying
+This manual is for starter-http-bridge (version @value{VERSION}),
+a peer service that exposes STInput/STOutput over STServer and a JSON REST API.
+
+Copyright @copyright{} 2026 Christian Brunello
+
+@quotation
+Permission is granted to copy, distribute and/or modify this document
+under the terms of the GNU Free Documentation License, Version 1.3 or
+any later version published by the Free Software Foundation;
+with no Invariant Sections, no Front-Cover Texts, and no Back-Cover Texts.
+A copy of the license is included in the section entitled ``GNU Free
+Documentation License''.
+@end quotation
+@end copying
+
+@dircategory System Administration
+@direntry
+* STARTER HTTP Bridge: (starter-http-bridge).  REST peer I/O for STARTER.
+@end direntry
+
+@titlepage
+@title STARTER HTTP Bridge
+@subtitle Version @value{VERSION}
+@subtitle XML-configured peer I/O with JSON REST
+@author Christian Brunello
+@page
+@vskip 0pt plus 1filll
+@insertcopying
+@end titlepage
+
+@ifnottex
+@node Top
+@top STARTER HTTP Bridge
+@insertcopying
+@end ifnottex
+
+@contents
+
+@menu
+* Introduction::
+* Building::
+* Running::
+* Configuration Overview::
+* Configuration Examples::
+* Configuration Reference::
+* REST API::
+* Persistence::
+* Writing Plugins::
+* API Reference::
+* Copying::
+* GNU Free Documentation License::
+* GNU General Public License::
+* GNU Lesser General Public License::
+@end menu
+
+@node Introduction
+@unnumbered Introduction
+
+When I needed a simple way to drive plant I/O from a browser, a script,
+or another house service---without writing a full
+@command{starter-configurable-service} pipeline---I wanted a small peer
+that spoke both languages of @acronym{STARTER}: the same
+@code{STServer}/@acronym{mDNS} surface that @command{starter-core} already
+discovers, and a plain @acronym{JSON} @acronym{REST} @acronym{API} that
+anything with @command{curl} can use.
+
+That is @command{starter-http-bridge}.  It is a sibling process (not part
+of @acronym{STCS} or @acronym{STCA}).  You declare inputs and outputs in an
+@acronym{XML} file; the bridge publishes them to @command{starter-core}
+via @code{STServer} and @acronym{mDNS}, and serves a @acronym{JSON}-only
+@acronym{REST} @acronym{API} on a configured address and port.
+
+Writes are limited to input @code{val} and @code{flags}.  Schema fields
+and all outputs are read-only over @acronym{HTTP}.  An optional
+@code{api-token} turns on Bearer authentication for every route.
+Values persist in @acronym{SQLite} so a restart keeps the last written
+state.  Optional payload codecs shape the text bodies of
+@code{/input/@dots{}/val} and @code{/output/@dots{}/val}.
+
+@strong{Data flow.}  The @code{<st-http-bridge>} document only declares which
+inputs and outputs exist.  There are no transports, poll URLs, or
+readers/writers in the bridge (unlike @acronym{STCS}).
+
+@itemize
+@item
+Outside @arrow{} @acronym{STARTER}: @code{PUT}/@code{POST} on
+@code{/input/@dots{}} updates the peer's @code{STInput} values; core
+sees them like any other peer I/O.
+@item
+@acronym{STARTER} @arrow{} outside: @code{GET} on @code{/input/@dots{}},
+@code{/output/@dots{}}, or @code{/io} returns current values.  Writing
+@code{/output/@dots{}} returns @code{405}.
+@item
+Outputs are updated on the @acronym{STARTER} side (core, rules, other
+peers over the peer D-Bus path), not by @acronym{HTTP} clients.
+@item
+Real devices (Shelly, Modbus, cloud adapters, @dots{}) stay in
+@acronym{STCS}/@acronym{STCA}/native peers; link bridge signals to plant
+I/O with @file{rules.conf}, not with mappings inside @code{<st-http-bridge>}.
+@end itemize
+
+@acronym{STARTER} (@emph{Simple distribuTed smART conTrollER}) remains
+the automation brain: rules live in @command{starter-core}.  The http
+bridge is only the thin peer that makes selected I/O reachable from
+@acronym{HTTP}.
+
+This manual is organised as follows: @ref{Building} and @ref{Running}
+cover install and invocation; @ref{Configuration Overview},
+@ref{Configuration Examples}, and @ref{Configuration Reference} describe
+the @code{<st-http-bridge>} document; @ref{REST API} and @ref{Persistence}
+cover the wire @acronym{API} and the store; @ref{Writing Plugins} and
+@ref{API Reference} document @code{libst-http-bridge}.
+
+The program is under the @acronym{GPL} version 3 or later
+(@pxref{GNU General Public License}).  @code{libst-http-bridge} is under
+the @acronym{LGPL} (@pxref{GNU Lesser General Public License}).  This
+manual is under the @acronym{FDL} (@pxref{GNU Free Documentation License}).
+
+@node Building
+@chapter Building
+
+From a release tarball, configure and build directly.  To regenerate the
+Autotools build files when needed:
+
+@example
+$ autoreconf -i          # optional
+$ ./configure
+$ make
+$ make check             # optional: unit tests
+$ sudo make install
+@end example
+
+Dependencies: @code{starter-core}, GLib/GIO, libxml2, json-glib, sqlite3,
+and libsoup 3.x or 2.4.  @command{makeinfo} is required by
+@command{configure}.
+
+Info documentation:
+
+@example
+$ make -C doc info
+@end example
+
+@command{pkg-config --cflags --libs starter-http-bridge} reports flags for
+@code{libst-http-bridge} and the public headers under
+@file{include/starter/http-bridge/}.
+
+@node Running
+@chapter Running
+
+Command-line options use GLib @code{GOptionContext}:
+
+@example
+$ starter-http-bridge --config FILE
+$ starter-http-bridge -P 'm4 @{F@}' --config FILE
+$ starter-http-bridge --version
+$ starter-http-bridge --help
+@end example
+
+@table @code
+@item -c, --config=@var{FILE}
+Path to the @code{<st-http-bridge>} configuration file.
+@item -P, --config-preprocessor=@var{CMD}
+Shell command used to preprocess the config before parsing (same idea as
+@acronym{STCS}/@acronym{STCA}).  @code{@{F@}} is replaced with the config
+path.  Default is @code{m4 @{F@}}.  Pass an empty string to disable.
+May also come from @env{ST_HTTP_BRIDGE_CONFIG_PREPROCESSOR}.
+@item -V, --version
+Print version and exit.
+@end table
+
+The process starts @code{STServer} (ephemeral port), publishes
+@code{service-name} as @code{_dbus._tcp}, and listens for @acronym{HTTP}
+on @code{http-address}:@code{http-port}.  Unit and flag tokens in the
+@acronym{XML} are parsed with @code{libstarter-core}
+(@code{st_unit_from_string}, @code{st_io_flags_from_string}).
+
+@node Configuration Overview
+@chapter Configuration Overview
+
+Root element @code{<st-http-bridge version="1">}.  A @code{<global>} block sets
+peer identity, listen address, database path, and optional
+@code{api-token}.  Then @code{<inputs>} / @code{<outputs>} list the I/O
+objects published to @command{starter-core} and exposed over
+@acronym{REST}.  Each I/O may carry an optional
+@code{<payload plugin="@dots{}">} codec for @code{/…/val} bodies.
+
+@node Configuration Examples
+@chapter Configuration Examples
+
+The shipped sample @file{examples/http-bridge.st-http-bridge.xml} publishes
+@code{ST:HttpBridge} with two writable inputs (@code{ManualHeat},
+@code{ManualSetpoint}) and one read-only output (@code{HeatFeedback}),
+listening on @code{127.0.0.1:18766}.  @code{ManualHeat} uses the
+@code{number} payload codec on @code{/input/ManualHeat/val}.
+
+@example
+$ starter-http-bridge -c examples/http-bridge.st-http-bridge.xml
+$ curl -s http://127.0.0.1:18766/health
+$ curl -s -X PUT http://127.0.0.1:18766/input/ManualSetpoint/val \
+    -H 'Content-Type: application/json' -d '21.5'
+$ curl -s -X PUT http://127.0.0.1:18766/input/ManualHeat/val \
+    -H 'Content-Type: text/plain' --data-binary '1'
+@end example
+
+When @code{<api-token>} is set, add
+@code{Authorization: Bearer @var{token}} to every request.
+
+@node Configuration Reference
+@chapter Configuration Reference
+
+@section Global
+
+@table @code
+@item service-name
+mDNS / peer name (e.g. @code{ST:HttpBridge}).
+@item service-version
+@code{MAJOR.MINOR.MICRO}.
+@item http-address
+Bind address for REST (e.g. @code{127.0.0.1} or @code{0.0.0.0}).
+@item http-port
+TCP port for REST.
+@item db-path
+SQLite file for persisted @code{val}/@code{flags}.
+@item api-token
+Optional shared secret. If omitted or empty, REST needs no auth. If set,
+every request must present
+@code{Authorization: Bearer @var{token}}.
+Mismatch or missing token yields @code{401}.
+@end table
+
+@section Inputs and outputs
+
+Each @code{<input name="…">} / @code{<output name="…">} contains:
+
+@code{description}, @code{unit}, @code{min}, @code{max}, @code{step},
+@code{default}, @code{flags}.
+
+Units match starter-core (case-insensitive): @code{OnOff}, @code{Celsius},
+@code{Percent}, @dots{}
+
+Flags may be a number (@code{0}, @code{0x1}) or comma-separated tokens
+(@code{manual-override}, @code{no-history}, @code{usr1}@dots{}@code{usr4}).
+
+@section Payload codecs
+
+Optional child:
+
+@example
+<payload plugin="number"/>
+<payload plugin="json-path">
+  <path>$.temperature</path>
+</payload>
+<payload plugin="text-map">
+  <map text="ON" value="1"/>
+  <map text="OFF" value="0"/>
+</payload>
+@end example
+
+@code{plugin} selects a builtin codec (@code{number}, @code{json-path},
+@code{text-map}).  Codecs apply only to @code{/input/@var{name}/val} and
+@code{/output/@var{name}/val} (@code{text/plain}).  Full I/O objects and
+other field routes stay numeric @acronym{JSON}.  Without
+@code{<payload>}, @code{/…/val} uses the legacy @acronym{JSON} number
+body.
+
+@node REST API
+@chapter REST API
+
+List and object responses use @code{Content-Type: application/json}.
+Codec @code{/…/val} routes use @code{text/plain; charset=utf-8} when a
+payload plugin is configured.
+
+When @code{<api-token>} is configured, unauthenticated calls return
+@code{401} with @code{@{ "error":"unauthorized" @}}.
+
+I/O objects contain: @code{name}, @code{description}, @code{unit},
+@code{min}, @code{max}, @code{step}, @code{val}, @code{flags}.
+
+@table @code
+@item GET /health
+@item GET /info
+@item GET /io
+@item GET /input
+@item GET /output
+@item GET /input/@var{name}
+@item GET /output/@var{name}
+@item GET /input/@var{name}/@var{field}
+@item GET /output/@var{name}/@var{field}
+Field is one of @code{val}, @code{flags}, @code{description}, @code{unit},
+@code{min}, @code{max}, @code{step}.  Without a codec, @code{val} is a
+@acronym{JSON} scalar; with a codec, @code{val} is the encoded
+@code{text/plain} body.
+@item PUT/POST /input/@var{name}
+Body @code{@{ "val": @var{n}, "flags": @var{n} @}} (either or both).
+@item PUT/POST /input/@var{name}/val
+Without codec: raw @acronym{JSON} number or @code{@{ "val": @var{n} @}}.
+With codec: encoded body (typically @code{text/plain}).
+@item PUT/POST /input/@var{name}/flags
+Raw JSON number or @code{@{ "flags": @var{n} @}}.
+@end table
+
+Writing outputs or schema fields returns @code{405}.
+
+@node Persistence
+@chapter Persistence
+
+On write, @code{val} and @code{flags} for that input are stored in SQLite.
+On startup, stored values overlay XML defaults for matching names.
+Outputs may also be restored if present in the database (read-only via REST).
+
+@node Writing Plugins
+@chapter Writing Plugins
+
+This chapter is for developers extending
+@command{starter-http-bridge}.  The public surface lives under
+@file{include/starter/http-bridge/} and links as
+@code{libst-http-bridge} (@command{pkg-config
+--libs starter-http-bridge}).  Full signatures, parameters, and return
+values are in @ref{API Reference}.
+
+Extension kind in 0.1.0:
+
+@itemize
+@item
+@emph{Payload codecs} subclass @code{STHTTPBridgePayloadCodec} and
+implement @code{configure} / @code{decode} / @code{encode}.
+@end itemize
+
+In this release the shipped codecs are linked into
+@code{libst-http-bridge}.  Scanning an external @file{.so} directory is
+planned; when it lands, a module will export metadata then factory via
+@code{STHTTPBridgePluginGetInfoFunc} and
+@code{STHTTPBridgePluginCreateFunc}.
+
+Headers of interest:
+
+@itemize
+@item @file{starter/http-bridge/st-http-bridge-plugin.h}
+@item @file{starter/http-bridge/st-http-bridge-payload-codec.h}
+@end itemize
+
+Study the builtins under @file{plugins/payload/} for complete examples.
+
+@node API Reference
+@chapter API Reference
+
+This chapter is the public face of @code{libst-http-bridge}---every
+type and function a plugin author links, with purpose, parameters, and
+return value, in the style of the @file{libstarter-core} handbook.
+
+@menu
+* Plugin Metadata::
+* Payload Codec Types::
+* Payload Codec Functions::
+@end menu
+
+@node Plugin Metadata
+@section Plugin Metadata
+
+@deftp {Enumeration} STHTTPBridgePluginCategory
+Category stored in @code{STHTTPBridgePluginInfo}.
+
+@table @code
+@item ST_HTTP_BRIDGE_PLUGIN_CATEGORY_PAYLOAD
+Payload codec (@code{STHTTPBridgePayloadCodec} subclass).
+@item ST_HTTP_BRIDGE_PLUGIN_CATEGORY_SETUP
+Reserved; unused in 0.1.0.
+@item ST_HTTP_BRIDGE_PLUGIN_CATEGORY_DISCOVERY
+Reserved; unused in 0.1.0.
+@end table
+@end deftp
+
+@deftp {Data type} STHTTPBridgePluginInfo
+Opaque metadata object: plugin name, category, and version string.
+Allocate with @code{st_http_bridge_plugin_info_new}; release with
+@code{st_http_bridge_plugin_info_unref}.
+@end deftp
+
+@deftypefn {Data type} STHTTPBridgePluginGetInfoFunc (void)
+Function pointer type for a future external module export that returns
+a new @code{STHTTPBridgePluginInfo} (transfer full).
+@end deftypefn
+
+@deftypefn {Data type} STHTTPBridgePluginCreateFunc (void)
+Function pointer type for a future external module export that returns
+a new @code{GObject} instance of the matching base type (transfer
+full).
+@end deftypefn
+
+@deftypefun {STHTTPBridgePluginInfo *} st_http_bridge_plugin_info_new (const gchar *@var{name}, STHTTPBridgePluginCategory @var{category}, const gchar *@var{version})
+Creates a new plugin metadata object.
+
+@table @var
+@item name
+Non-@code{NULL} plugin id (the string used as @code{plugin="…"} in
+@acronym{XML}).
+@item category
+One of @code{STHTTPBridgePluginCategory}.
+@item version
+Human-readable version, or @code{NULL} to store @code{"0.1.0"}.
+@end table
+
+Returns: Newly allocated @code{STHTTPBridgePluginInfo} (transfer full),
+or @code{NULL} if @var{name} is @code{NULL}.
+@end deftypefun
+
+@deftypefun void st_http_bridge_plugin_info_unref (STHTTPBridgePluginInfo *@var{info})
+Drops one reference.  When the count reaches zero, frees name, version,
+and the object.  @code{NULL} is ignored.
+
+@table @var
+@item info
+Metadata to release, or @code{NULL}.
+@end table
+
+Returns: Nothing.
+@end deftypefun
+
+@deftypefun {const gchar *} st_http_bridge_plugin_info_get_name (const STHTTPBridgePluginInfo *@var{info})
+Reads the plugin id.
+
+@table @var
+@item info
+Metadata, or @code{NULL}.
+@end table
+
+Returns: Borrowed name string, or @code{NULL} if @var{info} is
+@code{NULL}.
+@end deftypefun
+
+@deftypefun STHTTPBridgePluginCategory st_http_bridge_plugin_info_get_category (const STHTTPBridgePluginInfo *@var{info})
+Reads the plugin category.
+
+@table @var
+@item info
+Metadata, or @code{NULL}.
+@end table
+
+Returns: The stored category, or @code{0} if @var{info} is
+@code{NULL}.
+@end deftypefun
+
+@deftypefun {const gchar *} st_http_bridge_plugin_info_get_version (const STHTTPBridgePluginInfo *@var{info})
+Reads the version string.
+
+@table @var
+@item info
+Metadata, or @code{NULL}.
+@end table
+
+Returns: Borrowed version string, or @code{NULL} if @var{info} is
+@code{NULL}.
+@end deftypefun
+
+@node Payload Codec Types
+@section Payload Codec Types
+
+@deftp {Object} STHTTPBridgePayloadCodec
+Derivable @code{GObject} base for wire codecs.  Subclass it and override
+the class vfuncs below.  Instantiation uses @code{g_object_new} with
+your @code{GType}.
+@end deftp
+
+@deftp {Object class} STHTTPBridgePayloadCodecClass
+Class structure.  Override these members:
+
+@table @code
+@item configure
+Optional.  Parse codec options from the @code{<payload>}
+@acronym{XML} node.  If @code{NULL}, configuration is treated as
+success.
+@item decode
+Required for use.  Turn an @acronym{HTTP} body into a numeric
+@code{val} and optional @code{flags}.
+@item encode
+Required for use.  Turn a numeric @code{val} (and flags) into bytes
+for the response body.
+@end table
+@end deftp
+
+@defvr {Macro} ST_HTTP_BRIDGE_TYPE_PAYLOAD_CODEC
+Expands to @code{st_http_bridge_payload_codec_get_type()}.  Use with
+@code{g_object_new} / @code{G_DEFINE_TYPE}.
+@end defvr
+
+@node Payload Codec Functions
+@section Payload Codec Functions
+
+These wrappers dispatch to the class vfuncs.  Call them from the bridge
+(or tests); plugin authors normally override the vfuncs instead.
+
+@deftypefun {gboolean} st_http_bridge_payload_codec_configure (STHTTPBridgePayloadCodec *@var{self}, xmlNodePtr @var{node}, GError **@var{error})
+Applies @acronym{XML} options to @var{self}.  If the class leaves
+@code{configure} @code{NULL}, returns @code{TRUE} without work.
+
+@table @var
+@item self
+Codec instance.
+@item node
+@code{<payload>} element (may be @code{NULL} depending on caller).
+@item error
+Return location for a @code{GError}, or @code{NULL}.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} on failure (and
+@var{error} set when provided).
+@end deftypefun
+
+@deftypefun {gboolean} st_http_bridge_payload_codec_decode (STHTTPBridgePayloadCodec *@var{self}, const guint8 *@var{buf}, gsize @var{len}, gdouble *@var{val}, guint64 *@var{flags}, gboolean *@var{flags_set}, GError **@var{error})
+Decodes one @acronym{HTTP} body into a STARTER reading.
+
+@table @var
+@item self
+Codec instance (must implement @code{decode}).
+@item buf
+Body bytes (may be @code{NULL} only when @var{len} is 0).
+@item len
+Body length in bytes.
+@item val
+Out-parameter; receives the numeric value on success.
+@item flags
+Out-parameter; receives I/O flags when the codec sets them.
+@item flags_set
+Out-parameter; set to @code{TRUE} when @var{flags} is meaningful,
+@code{FALSE} when only @var{val} should be applied.
+@item error
+Return location for a @code{GError}, or @code{NULL}.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} on failure.
+@end deftypefun
+
+@deftypefun {gboolean} st_http_bridge_payload_codec_encode (STHTTPBridgePayloadCodec *@var{self}, gdouble @var{val}, guint64 @var{flags}, GBytes **@var{out}, GError **@var{error})
+Encodes a STARTER value into bytes for an @acronym{HTTP} response.
+
+@table @var
+@item self
+Codec instance (must implement @code{encode}).
+@item val
+Numeric value to publish.
+@item flags
+Current I/O flags (codecs may ignore them).
+@item out
+Out-parameter; receives a new @code{GBytes} (transfer full) on
+success.  Caller frees with @code{g_bytes_unref}.
+@item error
+Return location for a @code{GError}, or @code{NULL}.
+@end table
+
+Returns: @code{TRUE} on success, @code{FALSE} on failure.
+@end deftypefun
+
+@node Copying
+@unnumbered Copying
+
+The @command{starter-http-bridge} program, plugins, and examples are free
+software under the GNU General Public License version 3 or later
+(@pxref{GNU General Public License}).
+
+@code{libst-http-bridge} and the public headers under
+@file{include/starter/http-bridge/} are under the GNU Lesser General
+Public License version 3 or later
+(@pxref{GNU Lesser General Public License}).
+
+This manual is under the GNU Free Documentation License
+(@pxref{GNU Free Documentation License}).
+
+@node GNU Free Documentation License
+@appendix GNU Free Documentation License
+@include fdl.texi
+
+@node GNU General Public License
+@appendix GNU General Public License
+@include gpl.texi
+
+@node GNU Lesser General Public License
+@appendix GNU Lesser General Public License
+@include lgpl.texi
+
+@bye
